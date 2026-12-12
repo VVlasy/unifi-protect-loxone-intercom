@@ -8,7 +8,7 @@
 # options to env). Arch (amd64/arm64) is detected at build time from dpkg,
 # so plain `docker build`, buildx and the Supervisor builder all work.
 #==============================================================================
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 # Passed by the HA Supervisor builder; harmless when building standalone.
 ARG BUILD_VERSION
@@ -75,8 +75,13 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends cmake build-essential libjpeg-turbo8-dev; \
     git clone https://github.com/jacksonliam/mjpg-streamer.git /tmp/mjpg; \
-    make -C /tmp/mjpg/mjpg-streamer-experimental; \
-    make -C /tmp/mjpg/mjpg-streamer-experimental install; \
+    # cmake directly instead of the repo's Makefile wrapper, so the policy floor
+    # can be passed: CMake 4 (Ubuntu 26.04+) refuses the unmaintained project's
+    # cmake_minimum_required(VERSION 2.8.3) otherwise.
+    cmake -S /tmp/mjpg/mjpg-streamer-experimental -B /tmp/mjpg/_build \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5; \
+    make -C /tmp/mjpg/_build -j"$(nproc)"; \
+    make -C /tmp/mjpg/_build install; \
     ldconfig; \
     rm -rf /tmp/mjpg /var/lib/apt/lists/*
 
