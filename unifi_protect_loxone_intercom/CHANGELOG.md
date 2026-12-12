@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.10
 
 - No functional change. First release built by the new automated pipeline:
   every release is now built, tested end to end against a fake camera
