@@ -35,9 +35,23 @@ supervised by `supervisord`:
   Loxone remote-call traffic; the findings are recorded in "Confirmed from
   live user captures" below and in CHANGELOG.md. Read those before touching
   the relay or the SIP configs.
-- Relay regression tests: `python3 tests/test_relay.py` (live-socket flow +
-  unit tests for every capture-confirmed bug). Run them after ANY change to
-  `sip_sdp_relay.py`.
+- Tests: `pip install -r tests/requirements.txt && python3 -m pytest tests`.
+  `test_relay.py` = SIP relay (live-socket flow + every capture-confirmed bug);
+  `test_video_watchdog.py` = the watchdog's recovery ladder, run as the real
+  script against stubbed tools and a fake clock; `test_addon_config.py` =
+  run.sh option mapping + manifest/translation/CHANGELOG consistency;
+  `test_release_bump.py` = the release version bump;
+  `test_container_smoke.py` = end-to-end against a built image and a fake
+  RTSP camera (needs Docker; `SMOKE_IMAGE=<image> python3 -m pytest
+  tests/test_container_smoke.py`). CI runs all of it on every PR.
+- **Releases are automatic** (`.github/workflows/release.yaml`): any merge to
+  master that touches the add-on folder (and every Dependabot auto-merge)
+  builds and pushes the next patch version, runs all tests against that
+  exact published image, and only then bumps `config.yaml` on master. The
+  Vzdálená HA has auto-update on for this add-on, so a passing release goes
+  live there by itself. Don't bump `version:` in PRs (HA would see it before
+  the image exists); put release notes under `## Unreleased` in CHANGELOG.md
+  instead. Bump by hand only for a minor/major version.
 - arm64 path exists (`--build-arg TARGETARCH=arm64`) but is unverified.
 
 ## Data flow (with source anchors in the vendored bridge)
@@ -135,7 +149,9 @@ the hostname literal whenever the local resolution is non-global.**
 4. **Startup race.** `supervisord.conf` waits for ARI via curl before `node index.js`.
    Confirm this holds on slow nodes; if flaky, gate on a deeper ARI readiness check.
 5. **Pin go2rtc.** Dockerfile uses `GO2RTC_VERSION=latest`. Pin to a release tag for
-   reproducible builds.
+   reproducible builds. (Every release now passes the container smoke test,
+   which limits the damage, but a rebuild still silently picks up a new go2rtc:
+   1.10.0 at the time of writing vs 1.9.15 in 1.0.9.)
 6. **arm64.** Verify go2rtc asset name + Asterisk package on arm64 if any target node
    is ARM, then drop the amd64 assumption note from README.
 ~~7. Remote/external audio~~ **Done** — solved by the `sdp-relay` component +

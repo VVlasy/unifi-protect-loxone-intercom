@@ -1,30 +1,30 @@
 name: Builder
 
-# Build the Home Assistant app image for all supported architectures and
-# publish it to GHCR (per-arch images + a multi-arch manifest). Follows the
-# official pattern: https://github.com/home-assistant/apps-example
+# Build the Home Assistant app image for all supported architectures. Follows
+# the official pattern: https://github.com/home-assistant/apps-example
 #
-# Publishing: pushes to main (and manual dispatch) publish; pull requests
-# only build, as a smoke test.
-#
-# NOTE: the GHCR packages created on first publish are PRIVATE by default.
-# Make them public once (GitHub > Packages > package > Package settings >
-# Change visibility), otherwise the Supervisor cannot pull them.
+# - Pull requests: build only (multi-arch smoke test; a gate for the
+#   Dependabot auto-merge). Runs on every PR so the gate is never missing.
+# - Called by release.yaml: builds and pushes the per-arch images and the
+#   multi-arch manifest under the version tag it is given. Release then
+#   smoke-tests that exact image and only afterwards bumps config.yaml (what
+#   the HA Supervisor watches) and moves `latest`. Nothing here publishes on
+#   a plain push any more, so a version tag can't be overwritten by accident.
 
 on:
-  push:
-    branches:
-      - master
-    paths:
-      - "unifi_protect_loxone_intercom/**"
-      - ".github/workflows/builder.yaml"
   pull_request:
     branches:
       - master
-    paths:
-      - "unifi_protect_loxone_intercom/**"
-      - ".github/workflows/builder.yaml"
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        required: true
+      version:
+        description: Version tag to publish (overrides config.yaml)
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -46,6 +46,9 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v6.0.3
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
 
       - name: Get app information
         id: info
@@ -59,7 +62,7 @@ jobs:
           image=${{ steps.info.outputs.image }}
           echo "image_name=${image##*/}" >> "$GITHUB_OUTPUT"
           echo "registry_prefix=${image%/*}" >> "$GITHUB_OUTPUT"
-          version=${{ steps.info.outputs.version }}
+          version=${{ inputs.version || steps.info.outputs.version }}
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           name=${{ steps.info.outputs.name }}
           echo "name=${name}" >> "$GITHUB_OUTPUT"
@@ -93,6 +96,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v6.0.3
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
       - name: Build image
@@ -128,7 +132,8 @@ jobs:
           architectures: ${{ needs.prepare.outputs.architectures }}
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
           image-name: ${{ needs.prepare.outputs.image_name }}
+          # `latest` is moved by release.yaml once this exact image passed the
+          # container smoke test.
           image-tags: |
             ${{ needs.prepare.outputs.version }}
-            latest
           registry-prefix: ${{ needs.prepare.outputs.registry_prefix }}

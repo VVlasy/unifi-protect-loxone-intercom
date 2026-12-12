@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for unifi_protect_loxone_intercom/sip_sdp_relay.py.
 
-Run from the repo root:  python3 tests/test_relay.py
+Run from the repo root:  python3 tests/test_relay.py   (or: python3 -m pytest tests)
 
 Part 1 exercises the live relay over real UDP sockets on loopback (a fake
 Asterisk on :5070, a fake client, the relay as a subprocess). Part 2 unit-
@@ -201,6 +201,15 @@ def part2_units():
     assert b"Contact: <sip:93.99.228.38:5060>" in out
     assert content_length_ok(out)
     print("PASS 10: Via rport/received restored to the real caller address")
+
+
+# pytest entry points (CI runs the whole tests/ folder with pytest)
+def test_relay_live_sockets():
+    part1_live_sockets()
+
+
+def test_relay_units():
+    part2_units()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,190 @@
+name: Release
+
+# Auto-deploy for the add-on. The HA Supervisor offers (and, with auto-update
+# on, installs) a new version as soon as config.yaml on master carries it, so
+# the order here is what keeps a broken build away from the doorbell:
+#
+#   1. plan     decide the version: the config.yaml version if its image was
+#               never published (bumped by hand in a PR), else the next patch
+#               if anything under the add-on folder changed since the last
+#               version bump, else nothing to do.
+#   2. build    Builder builds and pushes that version tag (multi-arch).
+#   3. verify   all tests, including the container smoke test, run against
+#               the exact image just pushed (pulled back from GHCR).
+#   4. publish  only then commit the version bump + CHANGELOG to master, tag
+#               vX.Y.Z and move `latest`. If master moved in the meantime the
+#               push fails and nothing is advertised; the next run retries.
+#
+# Triggers: a push to master that touches the add-on (a human merge), and a
+# dispatch from dependabot-automerge.yml (merges made with GITHUB_TOKEN do not
+# trigger push workflows). Commits pushed here use GITHUB_TOKEN as well, so
+# the bump commit does not start another release.
+#
+# Release notes: put them under a `## Unreleased` heading at the top of
+# CHANGELOG.md in your PR and the bump renames it; otherwise the entry lists
+# the commit subjects since the previous release.
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "unifi_protect_loxone_intercom/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  ADDON: unifi_protect_loxone_intercom
+  IMAGE: ghcr.io/vvlasy/unifi-protect-loxone-intercom
+
+jobs:
+  plan:
+    name: Plan
+    if: github.repository_owner == 'VVlasy'
+    runs-on: ubuntu-24.04
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      bump: ${{ steps.plan.outputs.bump }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide what to release
+        id: plan
+        run: |
+          set -euo pipefail
+          cfg="$ADDON/config.yaml"
+          current=$(python3 -c 'import sys; sys.path.insert(0, ".github/scripts"); import bump_version as b; print(b.current_version(open(sys.argv[1]).read()))' "$cfg")
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+          # Is $IMAGE:$current already published? Only a clean 200/404 counts;
+          # anything else stops here, so a registry hiccup can never make us
+          # rebuild over a version that HA already installed.
+          repo=${IMAGE#ghcr.io/}
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r .token)
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -I \
+            -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/${repo}/manifests/${current}")
+          echo "config.yaml version $current: registry says HTTP $code"
+          case "$code" in
+            404)
+              echo "Version $current is not published yet -> release it as is."
+              { echo "release=true"; echo "version=$current"; echo "bump=false"; } >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+            200) ;;
+            *) echo "::error::Unexpected registry answer $code for $IMAGE:$current"; exit 1 ;;
+          esac
+
+          last=$(git log -1 --format=%H -G '^version:' -- "$cfg")
+          if git diff --quiet "$last" HEAD -- "$ADDON" ":(exclude)$ADDON/CHANGELOG.md"; then
+            echo "Nothing under $ADDON changed since the $current bump ($last) -> nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          next=$(python3 -c 'import sys; sys.path.insert(0, ".github/scripts"); import bump_version as b; print(b.next_patch(sys.argv[1]))' "$current")
+          echo "Changes since $current:"
+          git log --format='  %h %s' "$last..HEAD" -- "$ADDON"
+          echo "-> release $next"
+          { echo "release=true"; echo "version=$next"; echo "bump=true"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/builder.yaml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
+
+  verify:
+    name: Test the published image
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r tests/requirements.txt
+      - name: Pull ${{ env.IMAGE }}:${{ needs.plan.outputs.version }}
+        run: docker pull "$IMAGE:${{ needs.plan.outputs.version }}"
+      - name: All tests incl. container smoke test
+        env:
+          SMOKE_IMAGE: ${{ env.IMAGE }}:${{ needs.plan.outputs.version }}
+        run: python -m pytest -v -s tests
+
+  publish:
+    name: Publish version
+    needs: [plan, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Commit the version bump to master
+        if: needs.plan.outputs.bump == 'true'
+        run: |
+          set -euo pipefail
+          cfg="$ADDON/config.yaml"
+          last=$(git log -1 --format=%H -G '^version:' -- "$cfg")
+          mapfile -t changes < <(git log --reverse --format='%s' "$last..HEAD" -- "$ADDON")
+          python3 .github/scripts/bump_version.py "$ADDON" "$VERSION" "${changes[@]}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release $VERSION"
+          # Fast-forward only: if master moved since $SHA this fails and the
+          # version is not advertised; the newer commit gets its own release.
+          git push origin "HEAD:refs/heads/master"
+
+      - name: Tag v${{ env.VERSION }}
+        run: |
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Move latest to ${{ env.VERSION }}
+        run: docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Released $VERSION"
+            echo
+            echo "Image \`$IMAGE:$VERSION\` passed the smoke test; config.yaml on master now offers it to Home Assistant."
+          } >> "$GITHUB_STEP_SUMMARY"

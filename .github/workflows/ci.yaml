@@ -1,0 +1,55 @@
+name: CI
+
+# Unit tests (SIP relay, video watchdog, run.sh + add-on manifest) and an
+# end-to-end smoke test of the amd64 image against a fake RTSP camera. Gate
+# for the Dependabot auto-merge; release.yaml runs the same tests against the
+# exact image it is about to publish.
+
+on:
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r tests/requirements.txt
+      - run: python -m pytest -v tests
+
+  smoke:
+    name: Container smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r tests/requirements.txt
+      - name: Build amd64 image
+        run: docker build -t intercom:ci unifi_protect_loxone_intercom
+      - name: Smoke test
+        env:
+          SMOKE_IMAGE: intercom:ci
+        run: python -m pytest -v -s tests/test_container_smoke.py

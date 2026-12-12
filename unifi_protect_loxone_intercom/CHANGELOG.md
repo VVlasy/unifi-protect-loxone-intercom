@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- No functional change. First release built by the new automated pipeline:
+  every release is now built, tested end to end against a fake camera
+  (live MJPEG frames, SIP through the relay, recovery after go2rtc dies and
+  after a camera outage) and only then offered to Home Assistant.
+- `video-watchdog.sh` and `run.sh` take optional path overrides
+  (`MJPEG_FILE`, `GO2RTC_API`, `WATCHDOG_TMP`, `OPTIONS_JSON`, `ENTRYPOINT`)
+  so the tests can run the real scripts; defaults are unchanged.
+
 ## 1.0.9
 
 - Video watchdog now recovers a stuck go2rtc. Seen in production: go2rtc

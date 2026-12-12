@@ -48,8 +48,15 @@ set -uo pipefail
                                       # the aspect check (output aspect != source by design)
 : "${VIDEO_GO2RTC_RESTART_STRIKES:=4}"     # stale strikes before go2rtc restart (0 = never)
 : "${VIDEO_GO2RTC_RESTART_COOLDOWN:=300}"   # min seconds between go2rtc restarts
-FILE=/dev/shm/cam.jpg
-SRC_FRAME="http://127.0.0.1:1985/api/frame.jpeg?src=unifi_doorbell_video"
+# Paths/URLs are overridable only so tests/test_video_watchdog.py can run the
+# real script against a temp dir and stubbed tools; production uses the defaults.
+: "${MJPEG_FILE:=/dev/shm/cam.jpg}"
+: "${GO2RTC_API:=http://127.0.0.1:1985}"
+: "${WATCHDOG_TMP:=/tmp}"
+FILE="$MJPEG_FILE"
+SRC_FRAME="${GO2RTC_API}/api/frame.jpeg?src=unifi_doorbell_video"
+G2R_PROBE="${WATCHDOG_TMP}/_g2rprobe.jpg"
+SRC_PROBE="${WATCHDOG_TMP}/_srcprobe.jpg"
 
 log(){ echo "[video-watchdog] $*"; }
 dims(){ ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$1" 2>/dev/null; }
@@ -63,7 +70,7 @@ restart_transcode(){
 
 # go2rtc can hand out a frame of the source itself -> it still has the camera.
 go2rtc_has_frames(){
-  curl -sf -m 10 -o /tmp/_g2rprobe.jpg "$SRC_FRAME" 2>/dev/null && [ -s /tmp/_g2rprobe.jpg ]
+  curl -sf -m 10 -o "$G2R_PROBE" "$SRC_FRAME" 2>/dev/null && [ -s "$G2R_PROBE" ]
 }
 
 # Active calls according to Asterisk; empty if Asterisk can't be asked.
@@ -128,8 +135,8 @@ while true; do
   if [ -z "$MJPEG_TRANSPOSE" ] && [ "$n" -ge "$VIDEO_ORIENT_CHECK_EVERY" ]; then
     n=0
     out_r=$(ratio10 "$(dims "$FILE")")
-    if curl -s -m 10 -o /tmp/_srcprobe.jpg "$SRC_FRAME" 2>/dev/null; then
-      src_r=$(ratio10 "$(dims /tmp/_srcprobe.jpg)")
+    if curl -s -m 10 -o "$SRC_PROBE" "$SRC_FRAME" 2>/dev/null; then
+      src_r=$(ratio10 "$(dims "$SRC_PROBE")")
       if [ -n "${src_r:-}" ] && [ -n "${out_r:-}" ]; then
         d=$(( src_r - out_r )); [ "$d" -lt 0 ] && d=$(( -d ))
         if [ "$d" -gt 1 ]; then
