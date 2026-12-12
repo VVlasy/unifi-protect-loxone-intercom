@@ -8,7 +8,7 @@
 # options to env). Arch (amd64/arm64) is detected at build time from dpkg,
 # so plain `docker build`, buildx and the Supervisor builder all work.
 #==============================================================================
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 # Passed by the HA Supervisor builder; harmless when building standalone.
 ARG BUILD_VERSION
