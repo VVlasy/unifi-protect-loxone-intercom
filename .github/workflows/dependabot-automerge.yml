@@ -3,12 +3,15 @@ name: Dependabot auto-merge
 # Squash-merges a Dependabot PR once every gate workflow below succeeded on its
 # head commit. Grouped major updates (branch name contains "-major") and single
 # PRs that jump a major version are left open for review.
-# Note: a merge made with GITHUB_TOKEN does not start push-triggered workflows,
-# so merging does not deploy anything by itself.
+# A merge made with GITHUB_TOKEN does not start push-triggered workflows, so
+# the merge step dispatches release.yaml explicitly. Release decides itself
+# whether anything under the add-on folder changed (an Actions-only update
+# releases nothing) and smoke-tests the published image before bumping the
+# version that Home Assistant installs.
 
 on:
   workflow_run:
-    workflows: ["Builder"]
+    workflows: ["Builder", "CI"]
     types: [completed]
 
 permissions:
@@ -48,7 +51,7 @@ jobs:
           if [ -n "$from" ] && [ -n "$to" ] && [ "$from" != "$to" ]; then
             echo "Major jump in '$title'; leaving it for review."; exit 0
           fi
-          for wf in "Builder"; do
+          for wf in "Builder" "CI"; do
             c=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=pull_request&per_page=50" \
               --jq "[.workflow_runs[] | select(.name==\"$wf\")] | sort_by(.created_at) | last | .conclusion // \"missing\"")
             echo "$wf: $c"
@@ -65,4 +68,4 @@ jobs:
           set -euo pipefail
           gh api -X PUT "repos/$REPO/pulls/${{ steps.check.outputs.pr }}/merge" \
             -f merge_method=squash -f sha="$SHA"
-
+          gh workflow run release.yaml --repo "$REPO" --ref "$BASE"

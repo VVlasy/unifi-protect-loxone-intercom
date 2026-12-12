@@ -13,13 +13,17 @@
 # ==============================================================================
 set -euo pipefail
 
-if [ -f /data/options.json ]; then
+# Overridable only for tests/test_run_sh.py; the Supervisor always uses the defaults.
+OPTIONS_JSON="${OPTIONS_JSON:-/data/options.json}"
+ENTRYPOINT="${ENTRYPOINT:-/usr/local/bin/entrypoint.sh}"
+
+if [ -f "$OPTIONS_JSON" ]; then
     echo "[run] Home Assistant mode: mapping add-on options to environment"
 
     opt() {
         jq -r --arg k "$1" \
             'if has($k) and .[$k] != null then .[$k] else empty end' \
-            /data/options.json
+            "$OPTIONS_JSON"
     }
 
     # setenv ENV_VAR option_key — export only when non-empty (keep image default)
@@ -60,4 +64,4 @@ else
     echo "[run] no /data/options.json -> standalone mode, using environment as-is"
 fi
 
-exec /usr/local/bin/entrypoint.sh
+exec "$ENTRYPOINT"
