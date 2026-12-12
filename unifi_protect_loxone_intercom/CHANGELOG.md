@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Base image moved from Ubuntu 24.04 to 26.04 (newer Asterisk, ffmpeg,
+  Node.js and security updates). mjpg-streamer is now configured with
+  cmake directly and `CMAKE_POLICY_VERSION_MINIMUM=3.5`, because CMake 4
+  rejects its `cmake_minimum_required(VERSION 2.8.3)`.
+
 ## 1.0.10
 
 - No functional change. First release built by the new automated pipeline:
