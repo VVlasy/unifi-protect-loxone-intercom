@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.11
 
 - Base image moved from Ubuntu 24.04 to 26.04 (newer Asterisk, ffmpeg,
   Node.js and security updates). mjpg-streamer is now configured with
